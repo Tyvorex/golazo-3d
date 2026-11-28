@@ -1,5 +1,5 @@
 // Football simulation: ball physics, dribbling, tackling, AI. No DOM / no three.js, so it can be tested in node.
-export const C = { L: 70, W: 44, GW: 8, GH: 2.6, GD: 2.6, BR: 0.2 };
+export const C = { L: 70, W: 44, GW: 8, GH: 2.6, GD: 2.6, BR: 0.32 };
 const G = 9.81;
 const rnd = (a, b) => a + Math.random() * (b - a);
 const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
@@ -353,15 +353,31 @@ export class Sim {
     }
     if (p.stun > 0) { dvx *= 0.5; dvz *= 0.5; }
     if (p.recover > 0 && !a) { dvx *= 0.4; dvz *= 0.4; }
-    // velocity steering with momentum: turning at speed costs speed
     const sp = hyp(p.vx, p.vz), dsp = hyp(dvx, dvz);
-    if (sp > 3.5 && dsp > 0.5) {
-      const dot = (p.vx * dvx + p.vz * dvz) / (sp * dsp);
-      if (dot < 0.2) accel *= 0.62; // hard cuts / reversals take a moment
+    if (a && (a.type === 'tackle' || a.type === 'slide' || a.type === 'dive')) {
+      const ex = dvx - p.vx, ez = dvz - p.vz, el = hyp(ex, ez), st = accel * dt;
+      if (el <= st) { p.vx = dvx; p.vz = dvz; } else { p.vx += (ex / el) * st; p.vz += (ez / el) * st; }
+      p.turnRate = 0;
+    } else {
+      // heading + speed model: arcs when running, quick pivot when slow, weight when stopping
+      let hd = sp > 0.4 ? Math.atan2(p.vz, p.vx) : (dsp > 0.1 ? Math.atan2(dvz, dvx) : Math.atan2(p.fz, p.fx));
+      let ns = sp, turn = 0;
+      if (dsp > 0.1) {
+        const td = Math.atan2(dvz, dvx);
+        let diff = Math.atan2(Math.sin(td - hd), Math.cos(td - hd));
+        const rate = sp < 1.2 ? 22 : 15 / (1 + 0.5 * sp);
+        const step = clamp(diff, -rate * dt, rate * dt);
+        hd += step; turn = step / dt;
+        const sharp = Math.min(1, Math.abs(diff) / 2.2);
+        const ts = dsp * (1 - 0.55 * sharp);
+        const acc = (sp < 2.5 ? 13 : 9) * (this.hasBall(p) ? 0.9 : 1);
+        ns = sp + clamp(ts - sp, -20 * dt, acc * dt);
+      } else {
+        ns = Math.max(0, sp - 15 * dt);
+      }
+      p.vx = Math.cos(hd) * ns; p.vz = Math.sin(hd) * ns;
+      p.turnRate = (p.turnRate || 0) * 0.85 + turn * 0.15;
     }
-    if (dsp < sp) accel *= 1.25;
-    const ex = dvx - p.vx, ez = dvz - p.vz, el = hyp(ex, ez), st = accel * dt;
-    if (el <= st) { p.vx = dvx; p.vz = dvz; } else { p.vx += (ex / el) * st; p.vz += (ez / el) * st; }
     p.x += p.vx * dt; p.z += p.vz * dt;
     const lim = p.role === 'GK' ? C.L / 2 - 0.6 : C.L / 2 - 1.2;
     p.x = clamp(p.x, -lim, lim); p.z = clamp(p.z, -C.W / 2 + 0.8, C.W / 2 - 0.8);
@@ -860,4 +876,4 @@ export class Sim {
     p.wantSprint = e > 3;
     // face ball
   }
-}
+      }
