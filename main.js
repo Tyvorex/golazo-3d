@@ -354,7 +354,17 @@ let shake = 0;
 const stats = { shots: [0, 0] };
 let bannerT = 0;
 function showBanner(txt, ms = 2200) { const b = $('banner'); b.textContent = txt; b.classList.add('show'); clearTimeout(bannerT); bannerT = setTimeout(() => b.classList.remove('show'), ms); }
-function onGoal(e) { showBanner(e.team === 0 ? 'GOAL!' : 'GOAL... THEY SCORE', 2800); }
+const confetti = (() => {
+  const N = 400, g = new THREE.BufferGeometry(), pos = new Float32Array(N * 3), col = new Float32Array(N * 3), vel = [];
+  const cs = [0xffd23f, 0xffffff, 0x4d86ff, 0xff5a54, 0x3ddc84];
+  for (let i = 0; i < N; i++) { const c = new THREE.Color(cs[i % 5]); col.set([c.r, c.g, c.b], i * 3); pos[i * 3 + 1] = -50; vel.push([0, 0, 0]); }
+  g.setAttribute('position', new THREE.BufferAttribute(pos, 3)); g.setAttribute('color', new THREE.BufferAttribute(col, 3));
+  const pts = new THREE.Points(g, new THREE.PointsMaterial({ size: 0.28, vertexColors: true })); pts.frustumCulled = false; scene.add(pts);
+  return { pts, pos, vel, N, t: 0,
+    burst(x, z) { this.t = 4; for (let i = 0; i < N; i++) { pos[i*3]=x+(Math.random()-0.5)*4; pos[i*3+1]=2+Math.random()*3; pos[i*3+2]=z+(Math.random()-0.5)*4; vel[i]=[(Math.random()-0.5)*9,5+Math.random()*7,(Math.random()-0.5)*9]; } },
+    update(dt) { if (this.t <= 0) return; this.t -= dt; for (let i = 0; i < N; i++) { const v = vel[i]; v[1] -= 9 * dt; pos[i*3]+=v[0]*dt; pos[i*3+1]=Math.max(0.05,pos[i*3+1]+v[1]*dt); pos[i*3+2]+=v[2]*dt; if (pos[i*3+1]<=0.05){v[0]*=0.9;v[2]*=0.9;v[1]=0;} } g.attributes.position.needsUpdate = true; if (this.t <= 0) { for (let i = 0; i < N; i++) pos[i*3+1] = -50; g.attributes.position.needsUpdate = true; } } };
+})();
+function onGoal(e) { const w = sim.ball.last; confetti.burst(w ? w.x : sim.ball.x, w ? w.z : 0); showBanner(e.team === 0 ? 'GOAL!' : 'GOAL... THEY SCORE', 2800); }
 function fmt(t) { t = Math.ceil(t); return Math.floor(t / 60) + ':' + String(t % 60).padStart(2, '0'); }
 function updateHUD() {
   $('s0').textContent = sim.score[0]; $('s1').textContent = sim.score[1]; $('clock').textContent = fmt(sim.time);
@@ -457,7 +467,11 @@ function updateCamera(dt) {
     tx = THREE.MathUtils.clamp(f.x * 0.5 + b.x * 0.5 + f.vx * 0.5, -28, 28); tz = (f.z * 0.3 + b.z * 0.2);
     h = 12; d = 17;
   }
-  const k = 1 - Math.exp(-dt * 3.2);
+  if (sim.phase === 'goal') {
+    const w = sim.ball.last && sim.ball.last.team === sim.lastScorer ? sim.ball.last : null;
+    tx = w ? w.x : sim.ball.x; tz = w ? w.z * 0.6 : 0; h = 7; d = 12;
+  }
+  const k = 1 - Math.exp(-dt * (sim.phase === 'goal' ? 2.2 : 3.2));
   camX += (tx - camX) * k; camZ += (tz - camZ) * k; camH += (h - camH) * k; camD += (d - camD) * k;
   camera.position.set(camX, camH, camZ + camD);
   if (shake > 0) { camera.position.x += (Math.random() - 0.5) * shake * 0.5; camera.position.y += (Math.random() - 0.5) * shake * 0.5; shake -= dt * 1.5; }
@@ -501,7 +515,8 @@ function frame(now) {
       ring.position.set(sim.ctrl.x, 0.03, sim.ctrl.z);
       arrow.position.set(sim.ctrl.x, 2.55 + Math.sin(now / 160) * 0.12, sim.ctrl.z); arrow.rotation.y = now / 400;
     } else ring.visible = arrow.visible = false;
-    updateCamera(dt);
+    confetti.update(dt);
+  updateCamera(dt);
     if (crowdGain) { excite = Math.max(0, excite - dt * 0.35); const nearGoal = Math.max(0, 1 - (C.L / 2 - Math.abs(sim.ball.x)) / 18); crowdGain.gain.value += (0.04 + 0.05 * nearGoal + 0.14 * Math.min(1, excite) - crowdGain.gain.value) * 0.05; }
   }
   renderer.render(scene, camera);
