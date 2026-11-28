@@ -407,7 +407,7 @@ export class Sim {
   dribble(p, dt) {
     const b = this.ball;
     const dx = b.x - p.x, dz = b.z - p.z, d = hyp(dx, dz);
-    if (d > 1.9 || b.y > 0.7) { b.owner = null; return; }
+    if (d > 2.6 || b.y > 0.7) { b.owner = null; return; }
     const spd = hyp(p.vx, p.vz);
     p.touchT -= dt;
     const m = hyp(p.mx, p.mz);
@@ -423,27 +423,26 @@ export class Sim {
     const moving = m > 0.15;
     if (p.lock > 0) return;
     const interval = moving ? (sprint ? 0.5 : 0.4) : 0.8;
-    const need = (moving && (proj < 0.5 || turn > 0.9 && p.touchT < 0.28 || p.touchT <= 0 && proj < 1.2)) || (!moving && (d > 0.75 || p.touchT <= 0) && (spd > 0.5 || d > 0.55));
-    if (need && p.touchT <= 0.28) {
-      // touch: push the ball ahead in the intended direction, relative to player velocity
+    const Gt = sprint ? 1.6 : 1.15;
+    const need = (moving && (proj < 0.4 || (p.touchT <= 0 && proj < Gt - 0.15) || (turn > 0.6 && p.touchT < 0.12))) || (!moving && (d > 0.75 || p.touchT <= 0) && (spd > 0.5 || d > 0.55));
+    if (need && p.touchT <= (proj < 0.4 ? 0.2 : 0.28)) {
       let push, tx = ux, tz = uz;
       if (moving) {
-        push = sprint ? 3.7 + 0.14 * spd : 2.3 + 0.14 * spd;
-        // ball sometimes pushed slightly across the body for natural cuts
-        const lean = clamp(turn, 0, 1.5) * 0.25 * (lat >= 0 ? 1 : -1) * 0;
-        void lean;
-        const jitter = rnd(-0.07, 0.07);
-        const c = Math.cos(jitter), s = Math.sin(jitter);
-        const rx = tx * c - tz * s, rz = tx * s + tz * c; tx = rx; tz = rz;
-        // pull ball to the foot line before pushing so it never drifts too wide
+        const bs = Math.max(hyp(b.vx, b.vz), spd);
+        const dec = 0.75 + 0.2 * bs;
+        const gap = Math.max(0.2, Gt - Math.max(proj, 0.2));
+        push = clamp(Math.sqrt(2 * dec * gap), 0.9, 3.4);
+        // sharp turns need a firmer, wider touch
+        if (turn > 0.6) push = Math.max(push, 1.9);
+        const jitter = rnd(-0.06, 0.06);
+        const c = Math.cos(jitter), s2 = Math.sin(jitter);
+        const rx = tx * c - tz * s2, rz = tx * s2 + tz * c; tx = rx; tz = rz;
         b.vx = p.vx + tx * push; b.vz = p.vz + tz * push;
-        // the ball ought to start near the foot
         if (proj < -0.2 || Math.abs(lat) > 0.9) {
           const fx = p.x + ux * 0.55, fz = p.z + uz * 0.55;
           b.x += (fx - b.x) * 0.5; b.z += (fz - b.z) * 0.5;
         }
       } else {
-        // standing: small close control tap toward feet-front
         const fx = p.x + p.fx * 0.6, fz = p.z + p.fz * 0.6;
         b.vx = p.vx + (fx - b.x) * 5; b.vz = p.vz + (fz - b.z) * 5;
         push = 0;
@@ -530,7 +529,7 @@ export class Sim {
         }
       }
     }
-    if (b.owner && (hyp(b.owner.x - b.x, b.owner.z - b.z) > 2 || b.y > 0.9)) b.owner = null;
+    if (b.owner && (hyp(b.owner.x - b.x, b.owner.z - b.z) > 2.7 || b.y > 0.9)) b.owner = null;
   }
   gkContact(p, d, dx, dz) {
     const b = this.ball;
@@ -695,11 +694,11 @@ export class Sim {
       let press = 99, near = null;
       for (const q of T) if (q.team !== p.team) { const d = hyp(q.x - p.x, q.z - p.z); if (d < press) { press = d; near = q; } }
       // shoot
-      const shootP = dg < 11 ? 0.9 : dg < 20 ? 0.45 : dg < 27 ? 0.1 : 0;
+      const shootP = dg < 12 ? 1 : dg < 22 ? 0.7 : dg < 30 ? 0.25 : 0;
       const angleOk = Math.abs(p.z) < 15 || dg < 10;
       p.plan = p.plan || { t: 0 };
       p.plan.t -= 0.1;
-      if (angleOk && Math.random() < shootP * 0.2 && p.lock <= 0) {
+      if (angleOk && Math.random() < shootP * 0.25 && p.lock <= 0) {
         const gk = T.find((q) => q.team !== p.team && q.role === 'GK');
         const tz = (gk.z > 0 ? -1 : 1) * rnd(2.4, 3.5);
         this.startAIKick(p, { kind: 'shoot', power: rnd(0.7, 1), tz });
@@ -861,4 +860,4 @@ export class Sim {
     p.wantSprint = e > 3;
     // face ball
   }
-  }
+}
