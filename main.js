@@ -266,7 +266,7 @@ const KS = -1; // kick swing sign (verified visually)
 function animatePlayer(m, dt) {
   const p = m.p;
   const sp = Math.hypot(p.vx, p.vz);
-  const celebrating = sim.phase === 'goal';
+  const celebrating = sim.phase === 'goal' && !rp.on;
   let wi = 0, ww = 0, wr = 0, wa = 0, ws = 0;
   if (celebrating) { if (p.team === sim.lastScorer) wa = 1; else ws = 1; }
   else if (sp < 0.35) wi = 1;
@@ -467,7 +467,8 @@ function updateCamera(dt) {
     tx = THREE.MathUtils.clamp(f.x * 0.5 + b.x * 0.5 + f.vx * 0.5, -28, 28); tz = (f.z * 0.3 + b.z * 0.2);
     h = 12; d = 17;
   }
-  if (sim.phase === 'goal') {
+  if (rp.on) { tx = sim.ball.x; tz = sim.ball.z * 0.5; h = 9; d = 16; }
+  else if (sim.phase === 'goal') {
     const w = sim.ball.last && sim.ball.last.team === sim.lastScorer ? sim.ball.last : null;
     tx = w ? w.x : sim.ball.x; tz = w ? w.z * 0.6 : 0; h = 7; d = 12;
   }
@@ -483,9 +484,20 @@ function updateCamera(dt) {
 
 // ---------------- main loop ----------------
 const sm = { x: 0, z: 0 };
+const rec = []; let recT = 0; const rp = { on: false, done: false, t: 0, stash: null };
+const snapP = (p) => { const o = Object.assign({}, p); if (p.act) o.act = Object.assign({}, p.act); if (p.anim) o.anim = Object.assign({}, p.anim); return o; };
+function recordFrame(dt) { recT += dt; rec.push({ t: recT, ball: Object.assign({}, sim.ball), ps: sim.players.map(snapP) }); while (rec.length && recT - rec[0].t > 4.2) rec.shift(); }
+function startReplay() { rp.on = true; rp.done = true; rp.t = rec.length ? rec[0].t : 0; rp.stash = { ball: Object.assign({}, sim.ball), ps: sim.players.map(snapP) }; $('banner').textContent = 'REPLAY'; $('banner').classList.add('show'); }
+function applySnap(sn) { Object.assign(sim.ball, sn.ball); sim.players.forEach((p, i) => Object.assign(p, sn.ps[i])); }
+function stepReplay(dt) {
+  rp.t += dt * 0.65;
+  if (!rec.length || rp.t >= rec[rec.length - 1].t) { applySnap(rp.stash); rp.on = false; $('banner').classList.remove('show'); return; }
+  let i = rec.findIndex((r) => r.t >= rp.t); if (i < 0) i = rec.length - 1; applySnap(rec[i]);
+}
 let last = performance.now(), fpsT = 0, fpsN = 0;
-function frame(now) {
-  requestAnimationFrame(frame);
+function frame(now, man) {
+  if (!man) requestAnimationFrame(frame);
+  if (window.__manual && !man) return;
   const dt = Math.min(0.05, (now - last) / 1000); last = now;
   if (sim && (mode === 'play' || mode === 'end' || mode === 'menu' || mode === 'pause')) {
     if (mode === 'play') {
@@ -493,7 +505,10 @@ function frame(now) {
       if (isTouch && (touchState.mx || touchState.mz)) { mx = touchState.mx; mz = touchState.mz; }
       sm.x += (mx - sm.x) * Math.min(1, dt * 11); sm.z += (mz - sm.z) * Math.min(1, dt * 11); if (Math.abs(sm.x) < 0.02 && mx === 0) sm.x = 0; if (Math.abs(sm.z) < 0.02 && mz === 0) sm.z = 0; mx = sm.x; mz = sm.z;
       sim.setInput(mx, mz, keys.has('ShiftLeft') || keys.has('ShiftRight') || touchState.sprint);
-      sim.step(dt);
+      if (sim.phase === 'ready') rec.length = 0;
+      if (sim.phase === 'play' && !rp.on) { rp.done = false; recordFrame(dt); }
+      if (sim.phase === 'goal' && !rp.done && !rp.on && sim.phaseT < 1.8 && rec.length > 30) startReplay();
+      if (rp.on) stepReplay(dt); else sim.step(dt);
       for (const e of sim.events) handleEvent(e); sim.events.length = 0;
       if (sim.phase === 'end' && mode === 'play') endMatch();
       updateHUD();
@@ -519,7 +534,7 @@ function frame(now) {
   updateCamera(dt);
     if (crowdGain) { excite = Math.max(0, excite - dt * 0.35); const nearGoal = Math.max(0, 1 - (C.L / 2 - Math.abs(sim.ball.x)) / 18); crowdGain.gain.value += (0.04 + 0.05 * nearGoal + 0.14 * Math.min(1, excite) - crowdGain.gain.value) * 0.05; }
   }
-  renderer.render(scene, camera);
+  if (!(man && window.__skip)) renderer.render(scene, camera);
   fpsN++; fpsT += dt; if (fpsT > 1) { if (DEBUG) window.__fps = fpsN / fpsT; fpsN = 0; fpsT = 0; }
 }
 
@@ -532,6 +547,6 @@ new GLTFLoader().load('https://cdn.jsdelivr.net/gh/mrdoob/three.js@r160/examples
   buildPlayers();
   $('loading').classList.add('hidden');
   if (qs.has('autostart')) startMatch(); else toMenu();
-  window.__game = { advance(sec){ const n=Math.round(sec*60); for(let i=0;i<n;i++){ sim.step(1/60); for(const e of sim.events){ if(e.type==='goal'||e.type==='shot') handleEvent(e);} sim.events.length=0;} }, get sim() { return sim; }, startMatch, THREE, camera, renderer, models: () => models, setCam: (v) => (settings.cam = v), keys };
+  window.__game = { frame, advance(sec){ const n=Math.round(sec*60); for(let i=0;i<n;i++){ sim.step(1/60); for(const e of sim.events){ if(e.type==='goal'||e.type==='shot') handleEvent(e);} sim.events.length=0;} }, get sim() { return sim; }, startMatch, THREE, camera, renderer, models: () => models, setCam: (v) => (settings.cam = v), keys };
   requestAnimationFrame(frame);
 }, (e) => { if (e.total) $('lbar').style.width = (e.loaded / e.total) * 90 + '%'; }, (err) => { $('ltxt').textContent = 'Failed to load: ' + err; });
