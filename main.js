@@ -20,7 +20,7 @@ renderer.outputColorSpace = THREE.SRGBColorSpace;
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
 renderer.toneMappingExposure = 1.05;
 const scene = new THREE.Scene();
-const camera = new THREE.PerspectiveCamera(42, 1, 0.5, 400);
+const camera = new THREE.PerspectiveCamera(40, 1, 0.5, 400);
 function resize() { renderer.setSize(innerWidth, innerHeight, false); camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); }
 addEventListener('resize', resize); resize();
 
@@ -104,7 +104,7 @@ function netPlane(w, h, rep) { const t = netT.clone(); t.needsUpdate = true; t.r
 const nets = [];
 for (const s of [-1, 1]) {
   const g = new THREE.Group(); g.position.x = s * C.L / 2; scene.add(g);
-  const pr = 0.06;
+  const pr = 0.08;
   for (const z of [-1, 1]) { const p = mk(new THREE.CylinderGeometry(pr, pr, C.GH, 12), white, 0, C.GH / 2, z * C.GW / 2); p.castShadow = true; g.add(p); }
   const bar = mk(new THREE.CylinderGeometry(pr, pr, C.GW, 12), white, 0, C.GH, 0); bar.rotation.x = Math.PI / 2; bar.castShadow = true; g.add(bar);
   const back = mk(new THREE.PlaneGeometry(C.GW, C.GH), netPlane(C.GW, C.GH, 0.5), s * C.GD, C.GH / 2, 0); back.rotation.y = Math.PI / 2; g.add(back);
@@ -150,6 +150,27 @@ const crowdMats = [];
   }
 }
 
+
+// distant city skyline
+{
+  const c = document.createElement('canvas'); c.width = 64; c.height = 128; const g = c.getContext('2d');
+  g.fillStyle = '#2a3347'; g.fillRect(0, 0, 64, 128);
+  for (let y = 4; y < 124; y += 8) for (let x = 4; x < 60; x += 8) { g.fillStyle = Math.random() < 0.45 ? '#ffd98a' : '#3a4560'; g.fillRect(x, y, 4, 5); }
+  const base = new THREE.CanvasTexture(c); base.colorSpace = THREE.SRGBColorSpace; base.wrapS = base.wrapT = THREE.RepeatWrapping;
+  for (let i = 0; i < 90; i++) {
+    const a = Math.random() * Math.PI * 2, r = 135 + Math.random() * 70, w = 6 + Math.random() * 12, h = 14 + Math.random() * 55, d = 6 + Math.random() * 12;
+    const t = base.clone(); t.needsUpdate = true; t.repeat.set(w / 8, h / 16);
+    const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), new THREE.MeshBasicMaterial({ map: t, color: new THREE.Color().setHSL(0.6, 0.15, 0.5 + Math.random() * 0.3) }));
+    m.position.set(Math.cos(a) * r, h / 2 - 1, Math.sin(a) * r); m.rotation.y = Math.random() * 3; scene.add(m);
+  }
+  // trees
+  const trunk = new THREE.CylinderGeometry(0.3, 0.4, 2.2, 6), crown = new THREE.ConeGeometry(2.1, 6, 8);
+  const tm = new THREE.InstancedMesh(trunk, new THREE.MeshStandardMaterial({ color: 0x5b3a22 }), 60), cm = new THREE.InstancedMesh(crown, new THREE.MeshStandardMaterial({ color: 0x1f6b35, roughness: 1 }), 60);
+  const m4 = new THREE.Matrix4();
+  for (let i = 0; i < 60; i++) { const a = (i / 60) * Math.PI * 2, r = 80 + Math.random() * 20; const x = Math.cos(a) * r * 1.25, z = Math.sin(a) * r * 0.9; m4.makeTranslation(x, 1.1, z); tm.setMatrixAt(i, m4); m4.makeTranslation(x, 5, z); cm.setMatrixAt(i, m4); }
+  scene.add(tm, cm);
+}
+
 // ---------------- ball ----------------
 const ballGroup = new THREE.Group(); scene.add(ballGroup);
 {
@@ -186,14 +207,14 @@ function buildPlayers() {
   for (const p of sim.players) {
     const root = new THREE.Group(); scene.add(root);
     const inner = SkeletonUtils.clone(gltf.scene);
-    const col = p.role === 'GK' ? KIT[p.team].gk : KIT[p.team].body;
+    const kit = kitFor(p);
     inner.traverse((o) => {
       if (o.isMesh) {
         o.castShadow = true; o.frustumCulled = false;
         o.material = o.material.clone();
         const n = (o.material.name || '').toLowerCase();
-        if (n.includes('joints')) o.material.color.set(0x1a1f2b);
-        else { o.material.color.set(col); o.material.roughness = 0.6; o.material.metalness = 0.05; }
+        if (n.includes('joints')) { o.material.color.set(kit.shorts); o.material.roughness = 0.8; }
+        else applyKit(o.material, kit);
       }
     });
     inner.scale.setScalar(MODEL_SCALE); root.add(inner);
@@ -204,6 +225,41 @@ function buildPlayers() {
     const bones = {}; inner.traverse((o) => { if (o.isBone) bones[o.name.replace('mixamorig:', '')] = o; });
     models.push({ p, root, inner, mixer, act, bones, ph: Math.random() * 3, tilt: 0 });
   }
+}
+
+const SKINS = [0xf1c8a0, 0xd9a07a, 0xb97a52, 0x8a5636, 0x5e3a24];
+const HAIRS = [0x1a1410, 0x2b1d12, 0x4a3320, 0x0d0d0d, 0x8a6a3a];
+function kitFor(p) {
+  const T = [
+    { jersey: 0x1c5cff, trim: 0xffffff, shorts: 0xf4f6fa, socks: 0x1c5cff, gkJ: 0xffc300, gkS: 0x1a1f2b },
+    { jersey: 0xe5322d, trim: 0xffffff, shorts: 0x20242e, socks: 0xe5322d, gkJ: 0x20c997, gkS: 0x1a1f2b },
+  ][p.team];
+  const gk = p.role === 'GK';
+  return { jersey: gk ? T.gkJ : T.jersey, trim: T.trim, shorts: gk ? T.gkS : T.shorts, socks: gk ? T.gkJ : T.socks, skin: SKINS[(p.id * 7 + 3) % SKINS.length], hair: HAIRS[(p.id * 3 + 1) % HAIRS.length] };
+}
+function applyKit(mat, kit) {
+  mat.roughness = 0.62; mat.metalness = 0.0; mat.color.set(0xffffff);
+  mat.onBeforeCompile = (sh) => {
+    const u = (c) => ({ value: new THREE.Color(c) });
+    sh.uniforms.uJ = u(kit.jersey); sh.uniforms.uT = u(kit.trim); sh.uniforms.uSh = u(kit.shorts); sh.uniforms.uSo = u(kit.socks); sh.uniforms.uSk = u(kit.skin); sh.uniforms.uHa = u(kit.hair);
+    sh.vertexShader = 'varying vec3 vLP;\n' + sh.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\n vLP = position;');
+    sh.fragmentShader = 'varying vec3 vLP; uniform vec3 uJ,uT,uSh,uSo,uSk,uHa;\n' + sh.fragmentShader.replace('#include <color_fragment>', `#include <color_fragment>
+      {
+        float y = vLP.y, ax = abs(vLP.x);
+        vec3 c = uJ;
+        if (y > 1.52) { c = y > 1.68 || (y > 1.6 && vLP.z < -0.02) ? uHa : uSk; }
+        else if (y > 1.43 && ax < 0.12) { c = (y > 1.47) ? uSk : uT; }
+        else if (ax > 0.2 && y > 1.0 && y < 1.5) {
+          if (ax > 0.52) c = uSk; else if (ax > 0.46) c = uT; else c = uJ;
+        } else if (y > 0.98) { c = (y < 1.03) ? uT : uJ; }
+        else if (y > 0.64) { c = uSh; if (y < 0.67) c = uT; }
+        else if (y > 0.11) { c = uSo; if (y > 0.5 && y < 0.55) c = uT; }
+        else { c = vec3(0.07); }
+        diffuseColor.rgb = c;
+      }`);
+  };
+  mat.customProgramCacheKey = () => 'kit';
+  mat.needsUpdate = true;
 }
 let MODEL_SCALE = 1;
 const KS = -1; // kick swing sign (verified visually)
@@ -230,7 +286,7 @@ function animatePlayer(m, dt) {
   const tilt = p.tilt || 0;
   if (p.act && p.act.type === 'slide') { m.inner.rotation.x = -1.25 * tilt; m.inner.position.y = 0.55 * tilt; m.inner.position.z = -0.1; }
   else if (p.act && p.act.type === 'dive') { m.inner.rotation.z = -p.act.dir * 1.35 * tilt * (p.fz >= 0 ? 1 : -1) * (p.team === 0 ? -1 : -1) * -1; m.inner.position.y = 0.7 * tilt; }
-  else { const lean = Math.min(0.28, sp * 0.03); m.inner.rotation.x = lean; }
+  else { const lean = Math.min(0.3, sp * 0.032); m.inner.rotation.x = lean; m.inner.rotation.z = THREE.MathUtils.clamp(-(p.turnRate || 0) * 0.045 * Math.min(1, sp / 5), -0.35, 0.35); }
   // procedural kick / touch overlay on right leg, left arm counter-swing
   const rl = m.bones.RightUpLeg, rk = m.bones.RightLeg, sine = m.bones.Spine;
   let kick = 0, back = 0;
@@ -393,9 +449,9 @@ function updateCamera(dt) {
   const b = sim.ball, c = sim.ctrl;
   let tx, tz, h, d;
   if (settings.cam === 0) {
-    tx = THREE.MathUtils.clamp(b.x * 0.85 + (b.vx || 0) * 0.5, -24, 24); tz = b.z * 0.2;
+    tx = THREE.MathUtils.clamp(b.x * 0.92 + (b.vx || 0) * 0.45, -26, 26); tz = b.z * 0.2;
     const sp = Math.hypot(b.vx, b.vz);
-    h = 22 + Math.min(4, sp * 0.12); d = 31 + Math.min(5, sp * 0.15);
+    h = 17 + Math.min(3, sp * 0.1); d = 25 + Math.min(4, sp * 0.12);
   } else {
     const f = c || { x: 0, z: 0, vx: 0, vz: 0 };
     tx = THREE.MathUtils.clamp(f.x * 0.5 + b.x * 0.5 + f.vx * 0.5, -28, 28); tz = (f.z * 0.3 + b.z * 0.2);
@@ -412,6 +468,7 @@ function updateCamera(dt) {
 }
 
 // ---------------- main loop ----------------
+const sm = { x: 0, z: 0 };
 let last = performance.now(), fpsT = 0, fpsN = 0;
 function frame(now) {
   requestAnimationFrame(frame);
@@ -420,6 +477,7 @@ function frame(now) {
     if (mode === 'play') {
       let [mx, mz] = readKeys();
       if (isTouch && (touchState.mx || touchState.mz)) { mx = touchState.mx; mz = touchState.mz; }
+      sm.x += (mx - sm.x) * Math.min(1, dt * 11); sm.z += (mz - sm.z) * Math.min(1, dt * 11); if (Math.abs(sm.x) < 0.02 && mx === 0) sm.x = 0; if (Math.abs(sm.z) < 0.02 && mz === 0) sm.z = 0; mx = sm.x; mz = sm.z;
       sim.setInput(mx, mz, keys.has('ShiftLeft') || keys.has('ShiftRight') || touchState.sprint);
       sim.step(dt);
       for (const e of sim.events) handleEvent(e); sim.events.length = 0;
